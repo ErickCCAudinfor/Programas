@@ -11,6 +11,11 @@
 --
 --La logica de negocio NO se ha tocado: los textos de diagnostico son los del original,
 --porque los lee el BPO.
+--
+--26/11/2026: la cartera se cruzaba solo por IdFacturaVentaCabecera y hay carteras que lo
+--tienen a NULL -visto en FELEC 2600643033, cartera 5056212-, asi que la factura salia como
+--«SIN CARTERA» teniendo una. Ahora, cuando falta el Id, se cruza por entorno, serie y
+--numero, que la cartera copia de la factura.
 
 /* =====================================================================================
    Consulta_Ciclo_Impagos_Ver.sql  -  SOLO LECTURA
@@ -29,10 +34,62 @@ DECLARE @Hoy date = CAST(GETDATE() AS date);
 
 /* ---------- 1. Facturas de la lista ---------- */
 IF OBJECT_ID('tempdb..#Consulta_Ciclo_Impagos_Lista') IS NOT NULL DROP TABLE #Consulta_Ciclo_Impagos_Lista;
-SELECT DISTINCT Factura = LTRIM(RTRIM(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(s.value, CHAR(13), ''), CHAR(9), ''), '''', ''), ',', ''), '"', '')))
+/* nvarchar(60) y no lo que salga: STRING_SPLIT devuelve nvarchar(max), que no se
+   puede indexar -«no es un tipo valido para usarse como columna de clave en un
+   indice»- y ademas obliga a convertir en cada cruce. */
+SELECT DISTINCT Factura = CAST(LTRIM(RTRIM(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(s.value, CHAR(13), ''), CHAR(9), ''), '''', ''), ',', ''), '"', ''))) AS nvarchar(60))
 INTO   #Consulta_Ciclo_Impagos_Lista
 FROM   STRING_SPLIT(REPLACE(@Lista, CHAR(10), ';'), ';') s;
 DELETE FROM #Consulta_Ciclo_Impagos_Lista WHERE Factura = '';
+
+/* ---------- 1b. La factura de cada linea, resuelta una sola vez ---------- */
+IF OBJECT_ID('tempdb..#Consulta_Ciclo_Impagos_Factura') IS NOT NULL DROP TABLE #Consulta_Ciclo_Impagos_Factura;
+SELECT l.Factura,
+       fv.IdFacturaVentaCabecera,
+       fv.Entorno,
+       fv.SerieFactura,
+       fv.NumeroFactura,
+       fv.FechaFactura,
+       fv.IdCliente,
+       fv.IdContrato
+INTO   #Consulta_Ciclo_Impagos_Factura
+FROM   #Consulta_Ciclo_Impagos_Lista l
+LEFT JOIN dbo.FacturaVentaCabecera fv ON fv.SerieNumFactura = l.Factura;
+
+CREATE CLUSTERED INDEX IX_Factura ON #Consulta_Ciclo_Impagos_Factura (Factura);
+
+/* ---------- 1c. Que cartera le corresponde a cada factura ----------
+
+   DOS RAMAS SEPARADAS, no un OR en el JOIN. Con el OR, SQL Server no puede usar un indice
+   para ninguna de las dos condiciones y acaba recorriendo CarteraCobro entera por cada
+   factura: con 843 facturas pasó de 2,7 s a no terminar. Asi, cada rama entra por su
+   indice y lo de abajo cruza ya por IdCarteraCobro, que es la clave.
+
+   Rama 1: el enlace bueno, por IdFacturaVentaCabecera.
+   Rama 2: solo para las que no tienen ninguna cartera enlazada por Id. Se cae a entorno,
+           serie y numero, que la cartera copia de la factura al crearse. El entorno importa:
+           la misma serie y numero existen en E1 y en E2.
+   ------------------------------------------------------------------ */
+IF OBJECT_ID('tempdb..#Consulta_Ciclo_Impagos_Cartera') IS NOT NULL DROP TABLE #Consulta_Ciclo_Impagos_Cartera;
+
+SELECT f.Factura, c.IdCarteraCobro
+INTO   #Consulta_Ciclo_Impagos_Cartera
+FROM   #Consulta_Ciclo_Impagos_Factura f
+JOIN   dbo.CarteraCobro c ON c.IdFacturaVentaCabecera = f.IdFacturaVentaCabecera
+
+UNION ALL
+
+SELECT f.Factura, c.IdCarteraCobro
+FROM   #Consulta_Ciclo_Impagos_Factura f
+JOIN   dbo.CarteraCobro c ON  c.Entorno = f.Entorno
+                          AND c.Serie   = f.SerieFactura
+                          AND c.Numero  = f.NumeroFactura
+WHERE  c.IdFacturaVentaCabecera IS NULL
+  AND  NOT EXISTS (SELECT 1
+                   FROM   dbo.CarteraCobro c2
+                   WHERE  c2.IdFacturaVentaCabecera = f.IdFacturaVentaCabecera);
+
+CREATE CLUSTERED INDEX IX_Cartera ON #Consulta_Ciclo_Impagos_Cartera (Factura);
 
 /* ---------- 2. Datos de cada cartera ---------- */
 IF OBJECT_ID('tempdb..#Consulta_Ciclo_Impagos_Datos') IS NOT NULL DROP TABLE #Consulta_Ciclo_Impagos_Datos;
@@ -75,8 +132,9 @@ SELECT
     ImporteAbiertoOI    = pp.ImporteAbiertoOpenItem
 INTO   #Consulta_Ciclo_Impagos_Datos
 FROM   #Consulta_Ciclo_Impagos_Lista l
-LEFT JOIN dbo.FacturaVentaCabecera fv ON fv.SerieNumFactura = l.Factura
-LEFT JOIN dbo.CarteraCobro cc         ON cc.IdFacturaVentaCabecera = fv.IdFacturaVentaCabecera
+LEFT JOIN #Consulta_Ciclo_Impagos_Factura fv ON fv.Factura = l.Factura
+LEFT JOIN #Consulta_Ciclo_Impagos_Cartera k  ON k.Factura = l.Factura
+LEFT JOIN dbo.CarteraCobro cc         ON cc.IdCarteraCobro = k.IdCarteraCobro
 LEFT JOIN dbo.Contrato co             ON co.IdContrato = ISNULL(cc.IdContrato, fv.IdContrato)
 LEFT JOIN dbo.Cliente cl              ON cl.IdCliente = fv.IdCliente
 LEFT JOIN dbo.TipoCobro tc            ON tc.IdTipoCobro = cc.IdTipoCobro
@@ -191,4 +249,6 @@ GROUP BY CodigoSituacionCobro
 ORDER BY CodigoSituacionCobro;
 
 DROP TABLE #Consulta_Ciclo_Impagos_Lista;
+DROP TABLE #Consulta_Ciclo_Impagos_Factura;
+DROP TABLE #Consulta_Ciclo_Impagos_Cartera;
 DROP TABLE #Consulta_Ciclo_Impagos_Datos;
