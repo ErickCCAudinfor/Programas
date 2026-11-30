@@ -1,4 +1,4 @@
-$"--Erick _Gestor Sige_ GAM
+--Erick _Gestor Sige_ GAM
 With 
 FacturasVentaConsulta (idfacturaventacabecera,codigocontrato) as
 (Select idfacturaventacabecera,Codigocontrato from FacturaVentaCabecera with(nolock) where IdFacturaVentaCabecera in (
@@ -483,5 +483,3 @@ left join  (select IdFacturaVentaCabecera, sum(ImporteBase) importebase, sum(ISN
 left join ImporteClick fvlClick with (nolock) on fvc.idfacturaventacabecera = fvlClick.idfacturaventacabecera
 left join facturaventalinea fvlClickAjuste with (nolock) on fvc.idfacturaventacabecera = fvlClickAjuste.idfacturaventacabecera and fvlClickAjuste.Facturaconcepto=30006 and fvlClickAjuste.isajustecapgas=1
 where fvc.idfacturaventacabecera in (select IdFacturaVentaCabecera from FacturasVentaConsulta)
-
-"
