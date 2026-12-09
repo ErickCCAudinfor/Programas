@@ -16,6 +16,8 @@ using SigeGestor.Core.Registro;
 using SigeGestor.Core.Servicios;
 using SigeGestor.Core.Sesion;
 using System.Windows.Media;
+using System.Runtime.InteropServices;
+using System.Windows.Interop;
 
 namespace SigeGestor.App.Views;
 
@@ -153,6 +155,12 @@ public partial class ShellWindow : Window
     {
         base.OnStateChanged(e);
 
+        if (_estadoAnterior == WindowState.Minimized && WindowState != WindowState.Minimized)
+        {
+            RepintarEntera();
+        }
+        _estadoAnterior = WindowState;
+
         var maximizada = WindowState == WindowState.Maximized;
 
         BotonMaximizar.Tag = (Geometry)Application.Current.Resources[
@@ -162,6 +170,48 @@ public partial class ShellWindow : Window
 
         Raiz.Margin = maximizada ? new Thickness(7) : new Thickness(0);
     }
+
+    private WindowState _estadoAnterior = WindowState.Normal;
+
+    /// <summary>
+    /// Fuerza a Windows a repintar la ventana ENTERA al volver de minimizada.
+    ///
+    /// POR QUÉ HACE FALTA. Al quitar el marco nativo con WindowChrome, el repintado del
+    /// restaurado deja de gestionarlo el sistema. En local no se nota; por escritorio
+    /// remoto, que transmite por bloques y solo lo que ha cambiado, la ventana aparece un
+    /// instante a franjas con restos de lo que había antes debajo.
+    ///
+    /// SWP_FRAMECHANGED le dice a Windows que recalcule el marco y mande un repintado
+    /// completo, en lugar de confiar en las zonas que él cree sucias. Sin mover, sin
+    /// redimensionar, sin cambiar el orden y sin robar el foco: solo repintar.
+    ///
+    /// Va encolado porque en el momento del cambio de estado la ventana todavía no ha
+    /// acabado de restaurarse y el repintado se perdería.
+    /// </summary>
+    private void RepintarEntera()
+    {
+        var ventana = new WindowInteropHelper(this).Handle;
+        if (ventana == IntPtr.Zero) return;
+
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            SetWindowPos(ventana, IntPtr.Zero, 0, 0, 0, 0,
+                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+
+            Raiz.InvalidateVisual();
+        }), DispatcherPriority.Loaded);
+    }
+
+    private const uint SWP_NOSIZE = 0x0001;
+    private const uint SWP_NOMOVE = 0x0002;
+    private const uint SWP_NOZORDER = 0x0004;
+    private const uint SWP_NOACTIVATE = 0x0010;
+    private const uint SWP_FRAMECHANGED = 0x0020;
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter,
+                                            int x, int y, int cx, int cy, uint flags);
 
     private void VmPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
