@@ -74,10 +74,16 @@
                           Content="{Binding Etiqueta}"
                           IsChecked="{Binding Marcado, Mode=TwoWay}" />
 
-                <DatePicker Visibility="{Binding VisibilidadFecha}"
+                <!--
+                    FechaBase, como los otros dos DatePicker de esta pantalla. Sin el estilo
+                    se queda con la plantilla de Windows: caja blanca y boton de calendario
+                    claro, que en tema oscuro no hay quien lea. Esta es la plantilla GENERICA
+                    de los campos de fecha, asi que afecta a todas las operaciones que piden
+                    una -Masivo contrato entre ellas-.
+                -->
+                <DatePicker Style="{StaticResource FechaBase}"
+                            Visibility="{Binding VisibilidadFecha}"
                             Width="160" HorizontalAlignment="Left"
-                            FontSize="13.5"
-                            Foreground="{StaticResource InkBrush}"
                             SelectedDate="{Binding Fecha, Mode=TwoWay}" />
 
                 <!-- Carpeta de ENTRADA. Es de donde se lee; la de salida la pide aparte

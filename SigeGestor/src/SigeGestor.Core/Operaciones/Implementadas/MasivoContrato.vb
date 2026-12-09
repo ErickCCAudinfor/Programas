@@ -40,6 +40,7 @@ Namespace Operaciones.Implementadas
         Public Const ClaveSituacion As String = "situacion"
         Public Const ClaveFechaAlta As String = "fechaAlta"
         Public Const ClaveFechaVto As String = "fechaVto"
+        Public Const ClaveFechaBaja As String = "fechaBaja"
         Public Const ClaveSumarAnoVto As String = "sumarAnoVto"
         Public Const ClaveObservaciones As String = "observaciones"
         Public Const ClaveModoObservaciones As String = "modoObservaciones"
@@ -133,6 +134,13 @@ Namespace Operaciones.Implementadas
             ElseIf vto.HasValue Then
                 campos.Add($"FechaVto='{vto.Value:dd/MM/yyyy}'")
             End If
+
+            ' OJO: esto escribe la fecha y NADA MAS. No da de baja el contrato —eso es la
+            ' situación— ni toca el vencimiento. Y, como el resto de campos, dejarlo en
+            ' blanco significa «no tocar»: desde aquí no se puede vaciar una fecha de baja
+            ' que ya esté puesta.
+            Dim baja = Fecha(ctx.Campo(ClaveFechaBaja))
+            If baja.HasValue Then campos.Add($"FechaBaja='{baja.Value:dd/MM/yyyy}'")
 
             ' --- Textos acumulativos ---
             Acumulativo(campos, ctx, ClaveObservaciones, ClaveModoObservaciones, "Observaciones")

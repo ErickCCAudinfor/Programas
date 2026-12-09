@@ -136,6 +136,14 @@
                         .Requerido = False
                     },
                     New CampoOperacion With {
+                        .Clave = Implementadas.MasivoContrato.ClaveFechaBaja,
+                        .Etiqueta = "Fecha de baja",
+                        .Ayuda = "Escribe la fecha y nada más: no da de baja el contrato ni " &
+                                 "toca la situación. En blanco se queda como esté.",
+                        .Tipo = TipoCampo.Fecha,
+                        .Requerido = False
+                    },
+                    New CampoOperacion With {
                         .Clave = Implementadas.MasivoContrato.ClaveObservaciones,
                         .Etiqueta = "Observaciones",
                         .Tipo = TipoCampo.Texto,
