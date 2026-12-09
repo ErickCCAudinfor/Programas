@@ -1,11 +1,14 @@
 ﻿using System;
 using System.Globalization;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Threading;
 using System.Windows.Markup;
 using SigeGestor.App.ViewModels;
 using SigeGestor.App.Servicios;
 using SigeGestor.App.Views;
+using SigeGestor.App.Views.Dialogos;
+using SigeGestor.Core;
 using SigeGestor.Core.Configuracion;
 using SigeGestor.Core.Modelos;
 using SigeGestor.Core.Registro;
@@ -49,9 +52,23 @@ public partial class App : Application
     private DispatcherTimer? _latido;
     private string _loginEnCurso = "";
 
+    /// <summary>
+    /// El diario: lo que se rompe por dentro, sobre todo FUERA de una operación.
+    ///
+    /// Es otra cosa que RegistroEjecuciones. Aquel apunta el trabajo —qué operación, de
+    /// quién, cuántas filas— y se ve en la pantalla de Ejecuciones. Este apunta los fallos
+    /// del arranque, del login, de la configuración o de la interfaz, que hasta ahora no
+    /// dejaban rastro: la aplicación se cerraba de golpe y no había dónde mirar.
+    /// </summary>
+    private readonly RegistroDiagnostico _diario = new();
+
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+
+        // LO PRIMERO, antes que nada: si algo revienta montando la aplicación, que quede
+        // escrito. Hasta ahora un fallo aquí cerraba el proceso sin decir ni una palabra.
+        EngancharElDiario();
 
         FijarCulturaEspanola();
 
@@ -76,8 +93,62 @@ public partial class App : Application
         // Se barre lo que ya está fuera de la ventana. Es síncrono pero solo lista y borra
         // unos pocos ficheros pequeños.
         _registro.Purgar();
+        _diario.Purgar();
+
+        _diario.Info($"Arranca SigeGestor {NovedadesApp.VersionActual} en {Environment.MachineName} " +
+                     $"({Environment.UserName})");
 
         PedirAcceso();
+    }
+
+    // ============================================================
+    // EL DIARIO
+    // ============================================================
+
+    /// <summary>
+    /// Los tres sitios por los que se escapa una excepción, para que no se pierda ninguna:
+    ///
+    ///  · DispatcherUnhandledException — lo que pasa en la interfaz, que es casi todo.
+    ///  · AppDomain.UnhandledException — hilos de fondo. Aquí ya no se puede evitar que el
+    ///    proceso muera; lo único que se puede hacer es dejarlo escrito antes.
+    ///  · UnobservedTaskException     — tareas cuyo fallo nadie llegó a mirar. Pasan
+    ///    inadvertidas por completo y suelen ser la pista de un await que falta.
+    /// </summary>
+    private void EngancharElDiario()
+    {
+        DispatcherUnhandledException += (_, args) =>
+        {
+            _diario.Fallo("Error no controlado en la interfaz", args.Exception);
+
+            // Se da por tratado y la aplicación sigue viva. Antes se cerraba de golpe y el
+            // BPO perdía lo que estuviera haciendo; es preferible avisar y continuar.
+            args.Handled = true;
+
+            try
+            {
+                PreguntaWindow.Avisar(
+                    MainWindow,
+                    "Algo ha fallado",
+                    "La operación que estabas haciendo no ha podido terminar, pero la " +
+                    "aplicación sigue abierta. Queda apuntado en el diario, en la " +
+                    $"carpeta Logs.\n\n{args.Exception.Message}",
+                    TonoDialogo.Cuidado);
+            }
+            catch
+            {
+                // Si ni el aviso se puede enseñar, al menos el fallo ya está escrito.
+            }
+        };
+
+        AppDomain.CurrentDomain.UnhandledException += (_, args) =>
+            _diario.Fallo("Error no controlado fuera de la interfaz (la aplicación va a cerrarse)",
+                          args.ExceptionObject as Exception);
+
+        TaskScheduler.UnobservedTaskException += (_, args) =>
+        {
+            _diario.Fallo("Fallo en una tarea que nadie llegó a mirar", args.Exception);
+            args.SetObserved();
+        };
     }
 
     /// <summary>
@@ -202,6 +273,12 @@ public partial class App : Application
         _loginEnCurso = login;
         _estadoUsuario.MarcarEntrada(login, nombre);
 
+        // A partir de aqui, cada linea del diario lleva delante quien la provoco. Es lo
+        // que permite leer un diario compartido por ocho personas y saber de quien es
+        // cada cosa.
+        _diario.Login = login;
+        _diario.Info($"Entra {nombre}");
+
         _latido = new DispatcherTimer
         {
             Interval = TimeSpan.FromMinutes(RepositorioEstadoUsuario.MinutosEntreLatidos)
@@ -218,6 +295,8 @@ public partial class App : Application
         if (_loginEnCurso.Length == 0) return;
 
         _estadoUsuario.MarcarSalida(_loginEnCurso);
+        _diario.Info("Sale");
+        _diario.Login = "";
         _loginEnCurso = "";
     }
 
